@@ -15,6 +15,12 @@ const PLURAL = { ok: 'OK', mangel: 'Mängel', hinweis: 'Hinweise', feststellung:
 const SINGULAR = { ...STATUS, feststellung: 'Feststellung' };
 const count = (n, k) => `${n} ${n === 1 ? SINGULAR[k] : PLURAL[k]}`;
 const TYPES = { begehung: 'Begehungsbericht', tages: 'Tagesbericht' };
+const TYPES_KURZ = { begehung: 'Begehung', tages: 'Tagesbericht' };
+// Benennung je Projekt: 'nummer' (Begehungsbericht Nr. 3) oder 'datum' (Begehung vom 11.12.2026)
+const byDate = p => p?.naming === 'datum';
+const reportTitle = (p, r) => byDate(p) ? `${TYPES_KURZ[r.type]} vom ${fmtDate(r.date)}` : `${TYPES[r.type]} Nr. ${r.nr}`;
+const reportFile = (p, r) => byDate(p) ? `${TYPES_KURZ[r.type]}_${r.date}` : `${TYPES[r.type]}_${r.nr}_${r.date}`;
+const fromLabel = (p, e, r) => byDate(p) && e.fromDate ? `${TYPES_KURZ[r.type]} vom ${fmtDate(e.fromDate)}` : e.fromNr ? `Nr. ${e.fromNr}` : e.fromDate ? `vom ${fmtDate(e.fromDate)}` : '';
 const FUNKTIONEN = ['Bauherr','Projektsteuerung','Architekt / Planer','Bauleitung','Objektüberwachung','SiGeKo','Tragwerksplanung','Prüfingenieur','Rohbau','Erdbau / Tiefbau','Gerüstbau','Zimmerer','Dachdecker','Elektro','Heizung / Lüftung / Sanitär','Trockenbau','Fenster / Fassade','Estrich','Maler','Fliesen','Aufzug','Abbruch','Vermessung'];
 
 /* ---------- Speicher ---------- */
@@ -165,7 +171,7 @@ async function viewHome() {
     : `<div class="empty"><p><b>Noch kein Projekt.</b></p><p>Lege ein Projekt mit Bauherr und Beteiligten an. Danach kannst du Begehungs- und Tagesberichte mit Fotos erstellen.</p></div>`}
     <div class="actions"><button class="btn primary" id="newP">${ICON.plus}Neues Projekt</button></div>`;
   $('#newP').onclick = async () => {
-    const p = { id: uid(), name: '', address: '', number: '', bauherr: { name: '', contact: '', address: '', mail: '', tel: '' }, participants: [], created: Date.now(), updated: Date.now() };
+    const p = { id: uid(), naming: (await getSettings()).naming || 'nummer', name: '', address: '', number: '', bauherr: { name: '', contact: '', address: '', mail: '', tel: '' }, participants: [], created: Date.now(), updated: Date.now() };
     await DB.put('projects', p); go(`#/p/${p.id}/edit`);
   };
 }
@@ -190,6 +196,9 @@ async function viewProjectEdit(id) {
       <label>Projektname</label><input id="pName" value="${esc(p.name)}" placeholder="z. B. Neubau Wohnanlage Lindenhof">
       <div class="row3"><div><label>Baustellenadresse</label><input id="pAddr" value="${esc(p.address)}"></div>
       <div><label>Projekt-Nr.</label><input id="pNum" value="${esc(p.number)}"></div></div>
+      <label for="pNaming">Berichte benennen</label>
+      <select id="pNaming"><option value="nummer" ${byDate(p) ? '' : 'selected'}>Mit Nummer – „Begehungsbericht Nr. 3“</option>
+      <option value="datum" ${byDate(p) ? 'selected' : ''}>Mit Datum – „Begehung vom 11.12.2026“</option></select>
     </div>
     <h2>Bauherr</h2>
     <div class="card">
@@ -208,6 +217,7 @@ async function viewProjectEdit(id) {
   $('#pName').oninput = e => { p.name = e.target.value; $('#title').textContent = p.name || 'Neues Projekt'; save(); };
   $('#pAddr').oninput = e => { p.address = e.target.value; save(); };
   $('#pNum').oninput = e => { p.number = e.target.value; save(); };
+  $('#pNaming').onchange = e => { p.naming = e.target.value; save(); };
   $$('[data-b]').forEach(el => el.oninput = () => { p.bauherr[el.dataset.b] = el.value; save(); });
   $('#parts').oninput = e => { const row = e.target.closest('[data-i]'); if (!row || !e.target.dataset.k) return; p.participants[+row.dataset.i][e.target.dataset.k] = e.target.value; save(); };
   $('#parts').onclick = async e => {
@@ -241,7 +251,7 @@ async function viewProject(id) {
     </div>
     <h2>Berichte</h2>
     ${reports.length ? `<div class="list">${reports.map(r => { const c = countStatus(r); return `
-      <a class="item" href="#/r/${esc(r.id)}"><div class="grow"><div class="t">${esc(TYPES[r.type])} Nr. ${esc(r.nr)}</div>
+      <a class="item" href="#/r/${esc(r.id)}"><div class="grow"><div class="t">${esc(reportTitle(p, r))}</div>
       <div class="s">${esc(fmtDate(r.date))}, ${esc(r.time)} Uhr · ${count((r.entries || []).length, 'feststellung')}</div>
       <div class="counts">${c.mangel ? `<span class="badge mangel">${count(c.mangel, 'mangel')}</span>` : ''}${c.hinweis ? `<span class="badge hinweis">${count(c.hinweis, 'hinweis')}</span>` : ''}${c.ok ? `<span class="badge ok">${c.ok} OK</span>` : ''}</div></div></a>`; }).join('')}</div>`
     : '<div class="empty">Noch keine Berichte in diesem Projekt.</div>'}
@@ -256,9 +266,9 @@ async function newReport(p, type, reports) {
   // offene Mängel aus dem letzten Bericht gleichen Typs anbieten
   const last = prev.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time))[0];
   const open = last ? (last.entries || []).filter(e => e.status === 'mangel') : [];
-  if (open.length && confirm(`${count(open.length, 'mangel')} aus Bericht Nr. ${last.nr} als „offen“ übernehmen?`)) {
+  if (open.length && confirm(`${count(open.length, 'mangel')} aus „${reportTitle(p, last)}“ als „offen“ übernehmen?`)) {
     for (const e of open) {
-      const ne = { ...e, id: uid(), fromNr: e.fromNr || last.nr, text: e.text };
+      const ne = { ...e, id: uid(), fromNr: e.fromNr || last.nr, fromDate: e.fromDate || last.date, text: e.text };
       if (e.photoId) { const ph = await DB.get('photos', e.photoId); if (ph) { ne.photoId = uid(); await DB.put('photos', { ...ph, id: ne.photoId }); } }
       r.entries.push(ne);
     }
@@ -287,7 +297,7 @@ async function viewReport(id) {
   const r = await DB.get('reports', id); if (!r) return go('#/');
   const p = await DB.get('projects', r.projectId);
   currentReportId = id;
-  setHead(`${TYPES[r.type]} Nr. ${r.nr}`, `#/p/${r.projectId}`);
+  setHead(reportTitle(p, r), `#/p/${r.projectId}`);
   const people = allPeople(p);
   const photos = {};
   for (const e of r.entries) if (e.photoId) { const ph = await DB.get('photos', e.photoId); if (ph) photos[e.id] = photoURL(ph.id, ph.blob); }
@@ -309,7 +319,7 @@ async function viewReport(id) {
     ${r.entries.length ? `<div class="list">${r.entries.map((e, i) => `
       <a class="item" href="#/e/${esc(id)}/${esc(e.id)}"><span class="stripe ${esc(e.status)}"></span>
       ${photos[e.id] ? `<img class="thumb" src="${photos[e.id]}" alt="">` : '<span class="thumb"></span>'}
-      <div class="grow"><div class="t">${i + 1}. ${e.status ? `<span class="badge ${esc(e.status)}">${esc(STATUS[e.status])}</span>` : '<span class="badge">ohne Einstufung</span>'}${e.fromNr ? ` <span class="muted">aus Nr. ${esc(e.fromNr)}</span>` : ''}</div>
+      <div class="grow"><div class="t">${i + 1}. ${e.status ? `<span class="badge ${esc(e.status)}">${esc(STATUS[e.status])}</span>` : '<span class="badge">ohne Einstufung</span>'}${fromLabel(p, e, r) ? ` <span class="muted">aus ${esc(fromLabel(p, e, r))}</span>` : ''}</div>
       <div class="s">${esc((e.text || 'Noch kein Text').slice(0, 90))}</div>
       <div class="s">${esc(e.address || (e.lat ? 'Adresse wird ermittelt …' : ''))}</div></div></a>`).join('')}</div>`
     : '<div class="empty">Tippe auf „Foto“, um die erste Feststellung aufzunehmen.</div>'}
@@ -428,7 +438,7 @@ $('#cam').addEventListener('change', async ev => {
 async function viewPdf(reportId) {
   const r = await DB.get('reports', reportId); const p = await DB.get('projects', r.projectId);
   setHead('PDF-Bericht', `#/r/${reportId}`);
-  view.innerHTML = `<div class="card"><b>${esc(TYPES[r.type])} Nr. ${esc(r.nr)}</b><div class="muted">${esc(p.name)} · ${esc(fmtDate(r.date))}</div>
+  view.innerHTML = `<div class="card"><b>${esc(reportTitle(p, r))}</b><div class="muted">${esc(p.name)} · ${esc(fmtDate(r.date))}</div>
     <div id="pdfState" style="margin-top:12px">PDF wird erstellt …</div></div>`;
   let blob;
   try {
@@ -437,7 +447,7 @@ async function viewPdf(reportId) {
     await DB.put('reports', r);
     blob = await buildPdf(p, r);
   } catch (err) { console.error(err); $('#pdfState').textContent = 'Fehler beim Erstellen: ' + err.message; return; }
-  const name = `${TYPES[r.type]}_${r.nr}_${(p.name || 'Projekt').replace(/[^\wäöüÄÖÜß-]+/g, '_')}_${r.date}.pdf`;
+  const name = `${reportFile(p, r)}_${(p.name || 'Projekt').replace(/[^\wäöüÄÖÜß-]+/g, '_')}.pdf`;
   const file = new File([blob], name, { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
   const mails = allPeople(p).map(x => x.mail).filter(Boolean);
@@ -449,7 +459,7 @@ async function viewPdf(reportId) {
   view.insertAdjacentHTML('beforeend', `<div class="actions"><button class="btn primary" id="share">${ICON.share}Teilen / per Mail senden</button></div>`);
   $('#share').onclick = async () => {
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: name, text: `${TYPES[r.type]} Nr. ${r.nr} – ${p.name}, ${fmtDate(r.date)}` }); } catch {}
+      try { await navigator.share({ files: [file], title: name, text: `${reportTitle(p, r)} – ${p.name}${byDate(p) ? '' : ', ' + fmtDate(r.date)}` }); } catch {}
     } else { const a = document.createElement('a'); a.href = url; a.download = name; a.click(); toast('Teilen wird hier nicht unterstützt – PDF wurde gespeichert'); }
   };
   if ($('#copyMails')) $('#copyMails').onclick = async () => { try { await navigator.clipboard.writeText(mails.join('; ')); toast('Adressen kopiert – im Mailprogramm einfügen'); } catch { toast('Kopieren nicht möglich'); } };
@@ -461,7 +471,7 @@ async function buildPdf(p, r) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const M = 15, W = 210 - 2 * M, BOTTOM = 282;
   const col = { ok: [31, 157, 85], mangel: [214, 52, 42], hinweis: [217, 138, 0] };
-  const title = `${TYPES[r.type]} Nr. ${r.nr}`;
+  const title = reportTitle(p, r);
   let y = M;
   const ensure = h => { if (y + h > BOTTOM) { doc.addPage(); y = 22; } };
   const people = allPeople(p);
@@ -524,7 +534,7 @@ async function buildPdf(p, r) {
     const resp = people.find(x => x.id === e.responsible);
     if (resp) meta.push('Zuständig: ' + [resp.firma, resp.funktion].filter(Boolean).join(', '));
     if (e.due) meta.push('Frist: ' + fmtDate(e.due));
-    if (e.fromNr) meta.push(`übernommen aus Nr. ${e.fromNr}`);
+    if (fromLabel(p, e, r)) meta.push(`übernommen aus ${fromLabel(p, e, r)}`);
     const tl = doc.splitTextToSize(e.text || '', TW);
     const ml = doc.splitTextToSize(meta.join('\n'), TW);
     const addr = doc.splitTextToSize(e.address || (e.lat ? `${e.lat.toFixed(5)}, ${e.lon.toFixed(5)}` : ''), MW);
@@ -557,7 +567,7 @@ async function buildPdf(p, r) {
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) {
     doc.setPage(i); doc.setFontSize(8); doc.setTextColor(110);
-    if (i > 1) doc.text(`${p.name || ''} · ${title} · ${fmtDate(r.date)}`, M, 12);
+    if (i > 1) doc.text(`${p.name || ""} · ${title}${byDate(p) ? "" : " · " + fmtDate(r.date)}`, M, 12);
     doc.text(`Seite ${i} von ${n}`, 210 - M, 290, { align: 'right' });
     doc.text('Kartendaten © OpenStreetMap-Mitwirkende', M, 290);
   }
@@ -575,11 +585,16 @@ async function viewSettings() {
       <label>Firma / Büro</label><input data-s="firma" value="${esc(s.firma)}">
       <div class="row"><div><label>E-Mail</label><input data-s="mail" type="email" value="${esc(s.mail)}"></div><div><label>Telefon</label><input data-s="tel" type="tel" value="${esc(s.tel)}"></div></div>
     </div>
+    <h2>Neue Projekte</h2>
+    <div class="card"><label for="sNaming" style="margin-top:0">Berichte standardmäßig benennen</label>
+      <select id="sNaming" data-s="naming"><option value="nummer" ${s.naming === 'datum' ? '' : 'selected'}>Mit Nummer – „Begehungsbericht Nr. 3“</option>
+      <option value="datum" ${s.naming === 'datum' ? 'selected' : ''}>Mit Datum – „Begehung vom 11.12.2026“</option></select>
+      <p class="muted" style="margin-bottom:0">Für ein bestehendes Projekt änderst du das unter „Projekt und Beteiligte bearbeiten“.</p></div>
     <h2>Datensicherung</h2>
     <div class="card"><p class="muted" style="margin-top:0">Alle Daten liegen nur auf diesem Gerät. Sichere sie regelmäßig als Datei, zum Beispiel vor einem Handywechsel.</p>
       <div class="flex"><button class="btn" id="exp">Sicherung erstellen</button><button class="btn" id="impB">Sicherung einspielen</button></div></div>
     <p class="muted" style="text-align:center;margin-top:24px">Rundgang · Prototyp · Karten © OpenStreetMap, Wetter Open-Meteo</p>`;
-  $$('[data-s]').forEach(el => el.oninput = () => { s[el.dataset.s] = el.value; debounce('s', () => DB.put('settings', s)); });
+  $$('[data-s]').forEach(el => el.oninput = el.onchange = () => { s[el.dataset.s] = el.value; debounce('s', () => DB.put('settings', s)); });
   $('#exp').onclick = async () => {
     toast('Sicherung wird erstellt …');
     const photos = await Promise.all((await DB.all('photos')).map(async ph => ({ id: ph.id, w: ph.w, h: ph.h, data: await blobToDataURL(ph.blob) })));
