@@ -64,7 +64,9 @@ const DB = {
   del: (st, id) => DB.tx(st, 'readwrite', s => s.delete(id)),
   byProject: pid => DB.tx('reports', 'readonly', s => s.index('project').getAll(pid)),
 };
-async function getSettings() { return (await DB.get('settings', 'me')) || { key: 'me', name: '', funktion: 'SiGeKo', firma: '', mail: '', tel: '' }; }
+const DEFAULT_CLOSING = 'Dieses Protokoll wurde elektronisch erstellt und ist ohne Unterschrift gültig. Einwände gegen den Inhalt sind innerhalb von 7 Tagen nach Zugang schriftlich mitzuteilen, andernfalls gilt das Protokoll als anerkannt.';
+const closingOf = (p, me) => (p.closing ?? me.closing ?? DEFAULT_CLOSING).trim();
+async function getSettings() { return (await DB.get('settings', 'me')) || { key: 'me', name: '', funktion: 'Bauüberwachung', firma: '', mail: '', tel: '' }; }
 
 /* ---------- Hilfen ---------- */
 let toastT;
@@ -222,6 +224,9 @@ async function viewProjectEdit(id) {
       <label>E-Mail</label><input data-pi="${i}" data-k="mail" type="email" inputmode="email" value="${esc(x.mail)}">
     </div>`).join('')}
     <p class="muted" style="margin:4px">Leere Felder erscheinen nicht im Bericht. Die Bezeichnungen kannst du frei ändern, z. B. in „Bauherr“ oder „Netzbetreiber“.</p>
+    <h2>Schlussvermerk im PDF</h2>
+    <div class="card"><textarea id="pClosing" style="min-height:120px">${esc(closingOf(p, await getSettings()))}</textarea>
+      <p class="muted" style="margin-bottom:0">Steht am Ende jedes Berichts dieses Projekts. Leer lassen, wenn du stattdessen eine Unterschriftslinie möchtest.</p></div>
     <h2>Beteiligte</h2>
     <div class="card" id="parts">${p.participants.length ? p.participants.map(partHTML).join('') : '<div class="muted">Noch keine Beteiligten.</div>'}
       <div style="margin-top:12px"><button class="btn wide" id="addPart">${ICON.plus}Beteiligten hinzufügen</button></div></div>
@@ -232,6 +237,7 @@ async function viewProjectEdit(id) {
   $('#pAddr').oninput = e => { p.address = e.target.value; save(); };
   $('#pNum').oninput = e => { p.number = e.target.value; save(); };
   $('#pNaming').onchange = e => { p.naming = e.target.value; save(); };
+  $('#pClosing').oninput = e => { p.closing = e.target.value; save(); };
   $$('[data-pi]').forEach(el => el.oninput = () => { const x = p.parties[+el.dataset.pi]; x[el.dataset.k] = el.value; if (el.dataset.k === 'label') $(`[data-ph="${el.dataset.pi}"]`).textContent = el.value || 'Partei'; save(); });
   $('#parts').oninput = e => { const row = e.target.closest('[data-i]'); if (!row || !e.target.dataset.k) return; p.participants[+row.dataset.i][e.target.dataset.k] = e.target.value; save(); };
   $('#parts').onclick = async e => {
@@ -583,9 +589,18 @@ async function buildPdf(p, r) {
     y = top + h; doc.setDrawColor(225); doc.line(M, y - 4, M + W, y - 4);
   }
 
-  // Unterschrift
-  ensure(28); y += 10; doc.setDrawColor(120); doc.line(M, y + 8, M + 70, y + 8);
-  doc.setFontSize(8.5); doc.text([me.name, me.funktion, me.firma].filter(Boolean).join(', ') || 'Unterschrift', M, y + 12);
+  // Schlussvermerk oder Unterschriftslinie
+  const closing = closingOf(p, me);
+  const author = [me.name, me.funktion, me.firma].filter(Boolean).join(', ');
+  if (closing) {
+    doc.setFontSize(9); const cl = doc.splitTextToSize(closing, W);
+    ensure(cl.length * 4.2 + 16); y += 4;
+    if (author) { doc.setFont('helvetica', 'normal'); doc.text(`Aufgestellt: ${author}, ${fmtDate(r.date)}`, M, y); y += 7; }
+    doc.setFont('helvetica', 'italic'); doc.setTextColor(70); doc.text(cl, M, y); doc.setTextColor(20); doc.setFont('helvetica', 'normal');
+  } else {
+    ensure(28); y += 10; doc.setDrawColor(120); doc.line(M, y + 8, M + 70, y + 8);
+    doc.setFontSize(8.5); doc.text(author || 'Unterschrift', M, y + 12);
+  }
 
   // Kopf- und Fußzeilen
   const n = doc.getNumberOfPages();
@@ -614,6 +629,9 @@ async function viewSettings() {
       <select id="sNaming" data-s="naming"><option value="nummer" ${s.naming === 'datum' ? '' : 'selected'}>Mit Nummer – „Begehungsbericht Nr. 3“</option>
       <option value="datum" ${s.naming === 'datum' ? 'selected' : ''}>Mit Datum – „Begehung vom 11.12.2026“</option></select>
       <p class="muted" style="margin-bottom:0">Für ein bestehendes Projekt änderst du das unter „Projekt und Beteiligte bearbeiten“.</p></div>
+    <h2>Schlussvermerk für neue Projekte</h2>
+    <div class="card"><textarea data-s="closing" style="min-height:120px">${esc(s.closing ?? DEFAULT_CLOSING)}</textarea>
+      <p class="muted" style="margin-bottom:0">Gilt für alle Projekte, in denen du keinen eigenen Vermerk eingetragen hast. Leer = Unterschriftslinie statt Vermerk.</p></div>
     <h2>Datensicherung</h2>
     <div class="card"><p class="muted" style="margin-top:0">Alle Daten liegen nur auf diesem Gerät. Sichere sie regelmäßig als Datei, zum Beispiel vor einem Handywechsel.</p>
       <div class="flex"><button class="btn" id="exp">Sicherung erstellen</button><button class="btn" id="impB">Sicherung einspielen</button></div></div>
