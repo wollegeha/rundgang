@@ -21,7 +21,19 @@ const byDate = p => p?.naming === 'datum';
 const reportTitle = (p, r) => byDate(p) ? `${TYPES_KURZ[r.type]} vom ${fmtDate(r.date)}` : `${TYPES[r.type]} Nr. ${r.nr}`;
 const reportFile = (p, r) => byDate(p) ? `${TYPES_KURZ[r.type]}_${r.date}` : `${TYPES[r.type]}_${r.nr}_${r.date}`;
 const fromLabel = (p, e, r) => byDate(p) && e.fromDate ? `${TYPES_KURZ[r.type]} vom ${fmtDate(e.fromDate)}` : e.fromNr ? `Nr. ${e.fromNr}` : e.fromDate ? `vom ${fmtDate(e.fromDate)}` : '';
-const FUNKTIONEN = ['Bauherr','Projektsteuerung','Architekt / Planer','Bauleitung','Objektüberwachung','SiGeKo','Tragwerksplanung','Prüfingenieur','Rohbau','Erdbau / Tiefbau','Gerüstbau','Zimmerer','Dachdecker','Elektro','Heizung / Lüftung / Sanitär','Trockenbau','Fenster / Fassade','Estrich','Maler','Fliesen','Aufzug','Abbruch','Vermessung'];
+const FUNKTIONEN = ['Auftraggeber','Vorhabenträger','Ausführende Firma','Netzbetreiber','Bauüberwachung','Bauherr','Projektsteuerung','Architekt / Planer','Bauleitung','Objektüberwachung','SiGeKo','Tragwerksplanung','Prüfingenieur','Rohbau','Erdbau / Tiefbau','Gerüstbau','Zimmerer','Dachdecker','Elektro','Heizung / Lüftung / Sanitär','Trockenbau','Fenster / Fassade','Estrich','Maler','Fliesen','Aufzug','Abbruch','Vermessung'];
+
+/* ---------- Projektkopf: drei Parteien mit umbenennbarer Bezeichnung ---------- */
+const PARTY_DEFAULT = [['bauherr', 'Auftraggeber'], ['vt', 'Vorhabenträger'], ['af', 'Ausführende Firma']];
+function parties(p) {
+  if (!p.parties) { // ältere Projekte: Bauherr wird zum Auftraggeber (id bleibt für Anwesenheit erhalten)
+    const b = p.bauherr || {};
+    p.parties = PARTY_DEFAULT.map(([id, label], i) => ({ id, label, name: i ? '' : b.name || '', contact: i ? '' : b.contact || '', address: i ? '' : b.address || '', mail: i ? '' : b.mail || '', tel: i ? '' : b.tel || '' }));
+    delete p.bauherr;
+  }
+  return p.parties;
+}
+const filled = x => x.name || x.contact || x.mail;
 
 /* ---------- Speicher ---------- */
 const DB = {
@@ -167,12 +179,12 @@ async function viewHome() {
   view.innerHTML = `
     ${projects.length ? `<h2>Projekte</h2><div class="list">${projects.map(p => `
       <a class="item" href="#/p/${esc(p.id)}"><div class="grow"><div class="t">${esc(p.name || 'Ohne Namen')}</div>
-      <div class="s">${esc([p.address, p.bauherr?.name].filter(Boolean).join(' · '))}</div></div></a>`).join('')}</div>`
-    : `<div class="empty"><p><b>Noch kein Projekt.</b></p><p>Lege ein Projekt mit Bauherr und Beteiligten an. Danach kannst du Begehungs- und Tagesberichte mit Fotos erstellen.</p></div>`}
+      <div class="s">${esc([p.address, parties(p)[0].name].filter(Boolean).join(' · '))}</div></div></a>`).join('')}</div>`
+    : `<div class="empty"><p><b>Noch kein Projekt.</b></p><p>Lege ein Projekt mit Auftraggeber und Beteiligten an. Danach kannst du Begehungs- und Tagesberichte mit Fotos erstellen.</p></div>`}
     <div class="actions"><button class="btn primary" id="newP">${ICON.plus}Neues Projekt</button></div>`;
   $('#newP').onclick = async () => {
-    const p = { id: uid(), naming: (await getSettings()).naming || 'nummer', name: '', address: '', number: '', bauherr: { name: '', contact: '', address: '', mail: '', tel: '' }, participants: [], created: Date.now(), updated: Date.now() };
-    await DB.put('projects', p); go(`#/p/${p.id}/edit`);
+    const p = { id: uid(), naming: (await getSettings()).naming || 'nummer', name: '', address: '', number: '', participants: [], created: Date.now(), updated: Date.now() };
+    parties(p); await DB.put('projects', p); go(`#/p/${p.id}/edit`);
   };
 }
 
@@ -200,14 +212,16 @@ async function viewProjectEdit(id) {
       <select id="pNaming"><option value="nummer" ${byDate(p) ? '' : 'selected'}>Mit Nummer – „Begehungsbericht Nr. 3“</option>
       <option value="datum" ${byDate(p) ? 'selected' : ''}>Mit Datum – „Begehung vom 11.12.2026“</option></select>
     </div>
-    <h2>Bauherr</h2>
+    ${parties(p).map((x, i) => `<h2 data-ph="${i}">${esc(x.label || 'Partei')}</h2>
     <div class="card">
-      <label>Bauherr (Name / Firma)</label><input data-b="name" value="${esc(p.bauherr.name)}">
-      <div class="row"><div><label>Vertreten durch</label><input data-b="contact" value="${esc(p.bauherr.contact)}"></div>
-      <div><label>Telefon</label><input data-b="tel" type="tel" value="${esc(p.bauherr.tel)}"></div></div>
-      <label>Anschrift</label><input data-b="address" value="${esc(p.bauherr.address)}">
-      <label>E-Mail</label><input data-b="mail" type="email" inputmode="email" value="${esc(p.bauherr.mail)}">
-    </div>
+      <label>Bezeichnung im Bericht</label><input data-pi="${i}" data-k="label" list="fkt" value="${esc(x.label)}">
+      <label>Name / Firma</label><input data-pi="${i}" data-k="name" value="${esc(x.name)}">
+      <div class="row"><div><label>Ansprechpartner</label><input data-pi="${i}" data-k="contact" value="${esc(x.contact)}"></div>
+      <div><label>Telefon</label><input data-pi="${i}" data-k="tel" type="tel" value="${esc(x.tel)}"></div></div>
+      <label>Anschrift</label><input data-pi="${i}" data-k="address" value="${esc(x.address)}">
+      <label>E-Mail</label><input data-pi="${i}" data-k="mail" type="email" inputmode="email" value="${esc(x.mail)}">
+    </div>`).join('')}
+    <p class="muted" style="margin:4px">Leere Felder erscheinen nicht im Bericht. Die Bezeichnungen kannst du frei ändern, z. B. in „Bauherr“ oder „Netzbetreiber“.</p>
     <h2>Beteiligte</h2>
     <div class="card" id="parts">${p.participants.length ? p.participants.map(partHTML).join('') : '<div class="muted">Noch keine Beteiligten.</div>'}
       <div style="margin-top:12px"><button class="btn wide" id="addPart">${ICON.plus}Beteiligten hinzufügen</button></div></div>
@@ -218,7 +232,7 @@ async function viewProjectEdit(id) {
   $('#pAddr').oninput = e => { p.address = e.target.value; save(); };
   $('#pNum').oninput = e => { p.number = e.target.value; save(); };
   $('#pNaming').onchange = e => { p.naming = e.target.value; save(); };
-  $$('[data-b]').forEach(el => el.oninput = () => { p.bauherr[el.dataset.b] = el.value; save(); });
+  $$('[data-pi]').forEach(el => el.oninput = () => { const x = p.parties[+el.dataset.pi]; x[el.dataset.k] = el.value; if (el.dataset.k === 'label') $(`[data-ph="${el.dataset.pi}"]`).textContent = el.value || 'Partei'; save(); });
   $('#parts').oninput = e => { const row = e.target.closest('[data-i]'); if (!row || !e.target.dataset.k) return; p.participants[+row.dataset.i][e.target.dataset.k] = e.target.value; save(); };
   $('#parts').onclick = async e => {
     const d = e.target.closest('[data-del]'); if (!d) return;
@@ -240,12 +254,12 @@ async function viewProject(id) {
   const p = await DB.get('projects', id); if (!p) return go('#/');
   setHead(p.name || 'Projekt', '#/');
   const reports = (await DB.byProject(id)).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
-  const b = p.bauherr || {};
+  const pts = parties(p).filter(filled);
   view.innerHTML = `
     <div class="card">
       <div class="t" style="font-weight:700;font-size:18px">${esc(p.name || 'Ohne Namen')}</div>
       <div class="muted">${esc([p.address, p.number && 'Nr. ' + p.number].filter(Boolean).join(' · '))}</div>
-      <div style="margin-top:10px"><b>Bauherr:</b> ${esc(b.name || '–')}${b.contact ? ', ' + esc(b.contact) : ''}</div>
+      ${pts.map((x, i) => `<div style="margin-top:${i ? 2 : 10}px"><b>${esc(x.label)}:</b> ${esc(x.name || '–')}${x.contact ? ', ' + esc(x.contact) : ''}</div>`).join('')}
       <div class="muted">${p.participants.length} Beteiligte</div>
       <div style="margin-top:12px"><a class="btn small" href="#/p/${esc(id)}/edit">Projekt und Beteiligte bearbeiten</a></div>
     </div>
@@ -313,6 +327,10 @@ async function viewReport(id) {
     <div class="card">${people.length ? people.map(x => `<label class="chk"><input type="checkbox" data-pp="${esc(x.id)}" ${r.present.includes(x.id) ? 'checked' : ''}>
       <span><b>${esc(x.firma || x.name || '–')}</b> <span class="muted">${esc([x.funktion, x.name].filter(Boolean).join(', '))}</span></span></label>`).join('')
       : `<div class="muted">Keine Beteiligten im Projekt. <a href="#/p/${esc(p.id)}/edit">Jetzt anlegen</a></div>`}</div>
+    <h2>Verteiler – bekommt das Protokoll</h2>
+    <div class="card">${people.some(x => x.mail) ? people.filter(x => x.mail).map(x => `<label class="chk"><input type="checkbox" data-rc="${esc(x.id)}" ${recipients(p, r).some(y => y.id === x.id) ? 'checked' : ''}>
+      <span><b>${esc(x.firma || x.name || '–')}</b> <span class="muted">${esc(x.mail)}</span></span></label>`).join('')
+      : `<div class="muted">Noch keine Mail-Adressen im Projekt hinterlegt.</div>`}</div>
     <h2>Allgemeine Bemerkungen</h2>
     <div class="card"><textarea id="rNotes" placeholder="z. B. Baufortschritt, Anzahl Arbeitskräfte, Besprechungsergebnisse">${esc(r.notes)}</textarea></div>
     <h2>Feststellungen (${r.entries.length})</h2>
@@ -326,13 +344,14 @@ async function viewReport(id) {
     <div class="flex" style="margin-top:14px"><button class="btn" id="gal2">${ICON.img}Aus Galerie</button><button class="btn" id="noPhoto">${ICON.plus}Ohne Foto</button></div>
     <div style="margin-top:24px"><button class="btn danger wide" id="delR">Bericht löschen</button></div>
     <div class="actions"><button class="btn dark" id="pdf">${ICON.pdf}PDF</button><button class="btn primary" id="shoot">${ICON.cam}Foto</button></div>`;
-  const save = () => debounce('r' + id, async () => { const cur = await DB.get('reports', id); Object.assign(cur, { date: r.date, time: r.time, weather: { text: $('#wText')?.value ?? cur.weather.text, temp: $('#wTemp')?.value ?? cur.weather.temp }, present: r.present, notes: r.notes }); await DB.put('reports', cur); });
+  const save = () => debounce('r' + id, async () => { const cur = await DB.get('reports', id); Object.assign(cur, { date: r.date, time: r.time, weather: { text: $('#wText')?.value ?? cur.weather.text, temp: $('#wTemp')?.value ?? cur.weather.temp }, present: r.present, recipients: r.recipients, notes: r.notes }); await DB.put('reports', cur); });
   $('#rDate').oninput = e => { r.date = e.target.value; save(); };
   $('#rTime').oninput = e => { r.time = e.target.value; save(); };
   $('#wText').oninput = e => { r.weather.text = e.target.value; save(); };
   $('#wTemp').oninput = e => { r.weather.temp = e.target.value; save(); };
   $('#rNotes').oninput = e => { r.notes = e.target.value; save(); };
   $$('[data-pp]').forEach(c => c.onchange = () => { r.present = $$('[data-pp]').filter(x => x.checked).map(x => x.dataset.pp); save(); });
+  $$('[data-rc]').forEach(c => c.onchange = () => { r.recipients = $$('[data-rc]').filter(x => x.checked).map(x => x.dataset.rc); save(); });
   $('#wRef').onclick = () => { toast('Wetter wird geladen …'); refreshWeather(r); };
   $('#shoot').onclick = () => { $('#cam').value = ''; $('#cam').click(); };
   $('#gal2').onclick = () => { $('#gal').value = ''; $('#gal').click(); };
@@ -341,10 +360,13 @@ async function viewReport(id) {
   $('#delR').onclick = async () => { if (!confirm('Bericht mit allen Fotos löschen?')) return; await deleteReport(await DB.get('reports', id)); go(`#/p/${r.projectId}`); };
 }
 function allPeople(p) {
-  const b = p.bauherr || {};
-  const list = [];
-  if (b.name || b.contact) list.push({ id: 'bauherr', firma: b.name, funktion: 'Bauherr', name: b.contact, mail: b.mail, tel: b.tel });
+  const list = parties(p).filter(filled).map(x => ({ id: x.id, firma: x.name, funktion: x.label, name: x.contact, mail: x.mail, tel: x.tel }));
   return list.concat(p.participants || []);
+}
+// Verteiler je Bericht; ohne Auswahl bekommen alle mit Mail-Adresse das Protokoll
+function recipients(p, r) {
+  const withMail = allPeople(p).filter(x => x.mail);
+  return r.recipients ? withMail.filter(x => r.recipients.includes(x.id)) : withMail;
 }
 for (const inp of ['#cam', '#gal']) $(inp).addEventListener('change', e => { const f = e.target.files[0]; if (f && currentReportId) addEntry(currentReportId, f); });
 
@@ -450,7 +472,7 @@ async function viewPdf(reportId) {
   const name = `${reportFile(p, r)}_${(p.name || 'Projekt').replace(/[^\wäöüÄÖÜß-]+/g, '_')}.pdf`;
   const file = new File([blob], name, { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
-  const mails = allPeople(p).map(x => x.mail).filter(Boolean);
+  const mails = recipients(p, r).map(x => x.mail);
   $('#pdfState').innerHTML = `<div class="muted">${esc(name)} · ${(blob.size / 1024 / 1024).toFixed(1)} MB</div>
     <div class="flex" style="margin-top:12px"><a class="btn" href="${url}" target="_blank" rel="noopener">${ICON.pdf}Ansehen</a>
     <a class="btn" href="${url}" download="${esc(name)}">Speichern</a></div>
@@ -484,7 +506,7 @@ async function buildPdf(p, r) {
   doc.setTextColor(20); y = 40;
 
   const kv = [['Bauvorhaben', [p.name, p.address].filter(Boolean).join(', ')],
-    ['Bauherr', [p.bauherr?.name, p.bauherr?.contact && 'vertreten durch ' + p.bauherr.contact, p.bauherr?.address].filter(Boolean).join(', ')],
+    ...parties(p).filter(filled).map(x => [x.label || 'Partei', [x.name, x.contact && 'vertreten durch ' + x.contact, x.address].filter(Boolean).join(', ')]),
     ['Datum / Uhrzeit', `${fmtDate(r.date)}, ${r.time} Uhr`],
     ['Wetter', [r.weather.text, r.weather.temp].filter(Boolean).join(', ') || '–'],
     ['Erstellt von', [me.name, me.funktion, me.firma].filter(Boolean).join(', ') || '–']];
@@ -498,9 +520,10 @@ async function buildPdf(p, r) {
   // Teilnehmer / Verteiler
   if (people.length) {
     y += 4; doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text('Beteiligte und Verteiler', M, y); y += 6;
-    const cx = [M, M + 46, M + 82, M + 118, M + 166];
+    const cx = [M, M + 44, M + 78, M + 110, M + 160, M + 171];
+    const rcp = recipients(p, r).map(x => x.id);
     doc.setFontSize(8.5); doc.setFillColor(238, 240, 242); doc.rect(M, y - 4, W, 6, 'F');
-    ['Firma', 'Funktion', 'Name', 'E-Mail', 'anw.'].forEach((h, i) => doc.text(h, cx[i] + 1, y));
+    ['Firma', 'Funktion', 'Name', 'E-Mail', 'anw.', 'Vert.'].forEach((h, i) => doc.text(h, cx[i] + 1, y));
     doc.setFont('helvetica', 'normal'); y += 5;
     for (const x of people) {
       const cells = [x.firma, x.funktion, x.name, x.mail].map((t, i) => doc.splitTextToSize(t || '', (cx[i + 1] - cx[i]) - 2));
@@ -508,6 +531,7 @@ async function buildPdf(p, r) {
       ensure(h);
       cells.forEach((c, i) => doc.text(c, cx[i] + 1, y));
       doc.text(r.present.includes(x.id) ? 'ja' : '–', cx[4] + 1, y);
+      doc.text(rcp.includes(x.id) ? 'ja' : '–', cx[5] + 1, y);
       y += h; doc.setDrawColor(220); doc.line(M, y - 3, M + W, y - 3);
     }
   }
