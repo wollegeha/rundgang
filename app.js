@@ -11,6 +11,9 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.g
 const nowTime = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const fmtDate = s => { if (!s) return ''; const [y,m,d] = s.split('-'); return `${d}.${m}.${y}`; };
 const STATUS = { ok: 'OK', mangel: 'Mangel', hinweis: 'Hinweis' };
+const PLURAL = { ok: 'OK', mangel: 'Mängel', hinweis: 'Hinweise', feststellung: 'Feststellungen' };
+const SINGULAR = { ...STATUS, feststellung: 'Feststellung' };
+const count = (n, k) => `${n} ${n === 1 ? SINGULAR[k] : PLURAL[k]}`;
 const TYPES = { begehung: 'Begehungsbericht', tages: 'Tagesbericht' };
 const FUNKTIONEN = ['Bauherr','Projektsteuerung','Architekt / Planer','Bauleitung','Objektüberwachung','SiGeKo','Tragwerksplanung','Prüfingenieur','Rohbau','Erdbau / Tiefbau','Gerüstbau','Zimmerer','Dachdecker','Elektro','Heizung / Lüftung / Sanitär','Trockenbau','Fenster / Fassade','Estrich','Maler','Fliesen','Aufzug','Abbruch','Vermessung'];
 
@@ -239,8 +242,8 @@ async function viewProject(id) {
     <h2>Berichte</h2>
     ${reports.length ? `<div class="list">${reports.map(r => { const c = countStatus(r); return `
       <a class="item" href="#/r/${esc(r.id)}"><div class="grow"><div class="t">${esc(TYPES[r.type])} Nr. ${esc(r.nr)}</div>
-      <div class="s">${esc(fmtDate(r.date))}, ${esc(r.time)} Uhr · ${(r.entries || []).length} Feststellungen</div>
-      <div class="counts">${c.mangel ? `<span class="badge mangel">${c.mangel} Mangel</span>` : ''}${c.hinweis ? `<span class="badge hinweis">${c.hinweis} Hinweis</span>` : ''}${c.ok ? `<span class="badge ok">${c.ok} OK</span>` : ''}</div></div></a>`; }).join('')}</div>`
+      <div class="s">${esc(fmtDate(r.date))}, ${esc(r.time)} Uhr · ${count((r.entries || []).length, 'feststellung')}</div>
+      <div class="counts">${c.mangel ? `<span class="badge mangel">${count(c.mangel, 'mangel')}</span>` : ''}${c.hinweis ? `<span class="badge hinweis">${count(c.hinweis, 'hinweis')}</span>` : ''}${c.ok ? `<span class="badge ok">${c.ok} OK</span>` : ''}</div></div></a>`; }).join('')}</div>`
     : '<div class="empty">Noch keine Berichte in diesem Projekt.</div>'}
     <div class="actions"><button class="btn dark" id="newT">Tagesbericht</button><button class="btn primary" id="newB">${ICON.plus}Begehung</button></div>`;
   $('#newB').onclick = () => newReport(p, 'begehung', reports);
@@ -253,7 +256,7 @@ async function newReport(p, type, reports) {
   // offene Mängel aus dem letzten Bericht gleichen Typs anbieten
   const last = prev.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time))[0];
   const open = last ? (last.entries || []).filter(e => e.status === 'mangel') : [];
-  if (open.length && confirm(`${open.length} Mängel aus Bericht Nr. ${last.nr} als „offen“ übernehmen?`)) {
+  if (open.length && confirm(`${count(open.length, 'mangel')} aus Bericht Nr. ${last.nr} als „offen“ übernehmen?`)) {
     for (const e of open) {
       const ne = { ...e, id: uid(), fromNr: e.fromNr || last.nr, text: e.text };
       if (e.photoId) { const ph = await DB.get('photos', e.photoId); if (ph) { ne.photoId = uid(); await DB.put('photos', { ...ph, id: ne.photoId }); } }
@@ -509,7 +512,7 @@ async function buildPdf(p, r) {
   const c = countStatus(r);
   y += 4; ensure(16); doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text(`Feststellungen (${r.entries.length})`, M, y);
   let bx = M + 60;
-  for (const k of ['mangel', 'hinweis', 'ok']) { if (!c[k]) continue; const t = `${c[k]} ${STATUS[k]}`; doc.setFontSize(9); const tw = doc.getTextWidth(t) + 6; doc.setFillColor(...col[k]); doc.roundedRect(bx, y - 4.2, tw, 6, 3, 3, 'F'); doc.setTextColor(255); doc.text(t, bx + 3, y); doc.setTextColor(20); bx += tw + 3; }
+  for (const k of ['mangel', 'hinweis', 'ok']) { if (!c[k]) continue; const t = count(c[k], k); doc.setFontSize(9); const tw = doc.getTextWidth(t) + 6; doc.setFillColor(...col[k]); doc.roundedRect(bx, y - 4.2, tw, 6, 3, 3, 'F'); doc.setTextColor(255); doc.text(t, bx + 3, y); doc.setTextColor(20); bx += tw + 3; }
   y += 6;
 
   // Einträge: Foto | Text | Karte + Adresse
